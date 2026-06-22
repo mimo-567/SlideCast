@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<title>SlideCast — Remote</title>
+<link rel="stylesheet" href="/common.css" />
+<style>
+  html, body {
+    height: 100%;
+    overscroll-behavior: none;            /* no pull-to-refresh while swiping */
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #overlay {
+    position: fixed; inset: 0; background: var(--bg);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 18px; text-align: center; padding: 24px;
+  }
+  #overlay h1 { margin: 0; }
+  #overlay p { color: var(--muted); max-width: 460px; }
+  #readyBtn { min-width: 200px; min-height: 64px; font-size: 20px; }
+  .coderow { display: flex; gap: 10px; }
+  #codeInput {
+    padding: 14px 16px; font-size: 20px; border-radius: 10px; border: 1px solid var(--line);
+    background: #0c0e12; color: var(--text); width: 200px; text-align: center; letter-spacing: 2px;
+  }
+  #joinBtn { min-height: 54px; }
+
+  #panel {
+    display: none; flex-direction: column; gap: 12px;
+    height: 100vh; height: 100dvh;            /* dvh handles mobile address bars */
+    padding: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    padding-left: calc(12px + env(safe-area-inset-left));
+    padding-right: calc(12px + env(safe-area-inset-right));
+  }
+
+  .views { display: flex; gap: 12px; flex: 1; min-height: 0; }
+  .view {
+    background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; position: relative;
+  }
+  .view.current { flex: 3; touch-action: none; }   /* current pane owns swipe/tap */
+  .view.next { flex: 1; }
+  .view img { max-width: 100%; max-height: 100%; object-fit: contain; pointer-events: none; }
+  .view .tag {
+    position: absolute; top: 8px; left: 10px; font-size: 12px; color: var(--muted);
+    background: rgba(0,0,0,0.5); padding: 2px 8px; border-radius: 6px; pointer-events: none;
+  }
+
+  .bar { display: flex; align-items: stretch; gap: 12px; }
+  .bar .count {
+    min-width: 78px; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); font-variant-numeric: tabular-nums; font-size: 18px;
+  }
+  .bar button { flex: 1; min-height: 60px; font-size: 18px; }
+
+  .hint { text-align: center; color: var(--muted); font-size: 13px; margin: 0; }
+
+  .tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .tools .pill { background: #0c0e12; border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .tools .spacer { flex: 1; }
+  .tools .tool { padding: 9px 14px; min-height: 0; font-size: 14px; }
+  .tools .tool.active { background: var(--accent); color: #fff; }
+  @media (max-width: 820px), (orientation: portrait) {
+    .tools .tool { flex: 1 1 40%; min-height: 48px; font-size: 15px; }
+  }
+  .pill.click { cursor: pointer; }
+  .view.current.laser { cursor: crosshair; }
+
+  #grid, #help { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,0.82); display: none; }
+  #grid { overflow: auto; padding: 16px; }
+  #gridInner { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .thumb { position: relative; border: 2px solid transparent; border-radius: 8px; overflow: hidden; cursor: pointer; background: #000; }
+  .thumb.active { border-color: var(--accent); }
+  .thumb img { width: 100%; display: block; }
+  .thumb b { position: absolute; top: 4px; left: 6px; font-size: 12px; color: #fff; background: rgba(0,0,0,0.6); padding: 1px 6px; border-radius: 5px; }
+  #help { display: none; align-items: center; justify-content: center; }
+  #help .box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px 26px; max-width: 360px; }
+  #help h2 { margin: 0 0 12px; }
+  #help table { width: 100%; }
+  #help td { padding: 3px 0; }
+  #help td.k { color: var(--muted); white-space: nowrap; padding-right: 16px; }
+
+  /* Phone / narrow / portrait: stack the panes, fatten the buttons. */
+  @media (max-width: 820px), (orientation: portrait) {
+    .views { flex-direction: column; }
+    .view.current { flex: 1; }
+    .view.next { flex: 0 0 20%; }
+    .bar button { min-height: 72px; font-size: 21px; }
+    .bar .count { min-width: 64px; font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+<div id="overlay">
+  <h1>Control this presentation</h1>
+  <div id="readyBlock" style="display:none">
+    <p>Press Ready to take control. On a phone, swipe or tap the slide; on a computer the arrow keys also work. PC1's fullscreen display follows you.</p>
+    <button id="readyBtn">Ready</button>
+  </div>
+  <div id="codeBlock" style="display:none">
+    <p>Enter the presentation code from PC1.</p>
+    <div class="coderow">
+      <input id="codeInput" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="code" />
+      <button id="joinBtn">Join</button>
+    </div>
+    <p class="hint" id="codeMsg"></p>
+  </div>
+  <p class="hint" id="conn"></p>
+</div>
+
+<div id="panel">
+  <div class="tools">
+    <span class="pill" id="viewers">👁 0</span>
+    <span class="pill" id="timer">00:00</span>
+    <span class="pill click" id="jumpBtn" title="Jump to slide number">⤳ Go to…</span>
+    <span class="spacer"></span>
+    <button class="btn-ghost tool" id="gridBtn">▦ Grid</button>
+    <button class="btn-ghost tool" id="laserBtn">🔴 Laser</button>
+    <button class="btn-ghost tool" id="autoBtn">▶ Auto</button>
+    <button class="btn-ghost tool" id="blankBtn">Black screen</button>
+    <button class="btn-ghost tool" id="navBtn">Audience: locked</button>
+    <button class="btn-ghost tool" id="helpBtn">?</button>
+  </div>
+  <div class="views">
+    <div class="view current" id="stage"><span class="tag">Current</span><img id="cur" alt="current slide" /></div>
+    <div class="view next"><span class="tag">Next</span><img id="next" alt="next slide" /></div>
+  </div>
+  <div class="bar">
+    <button class="btn-ghost" id="prev">← Prev</button>
+    <span class="count" id="count">– / –</span>
+    <button id="nextBtn">Next →</button>
+  </div>
+  <p class="hint" id="navhint">Swipe or tap the slide · arrow keys / space / PageUp · PageDown also work</p>
+</div>
+
+<div id="grid"><div id="gridInner"></div></div>
+<div id="help"><div class="box">
+  <h2>Shortcuts</h2>
+  <table>
+    <tr><td class="k">→ ↓ Space</td><td>Next</td></tr>
+    <tr><td class="k">← ↑ Backspace</td><td>Previous</td></tr>
+    <tr><td class="k">Home / End</td><td>First / last</td></tr>
+    <tr><td class="k">G</td><td>Slide grid</td></tr>
+    <tr><td class="k">B or .</td><td>Black screen</td></tr>
+    <tr><td class="k">L</td><td>Laser pointer mode</td></tr>
+    <tr><td class="k">A</td><td>Auto-advance on/off</td></tr>
+    <tr><td class="k">? / Esc</td><td>This help / close</td></tr>
+  </table>
+</div></div>
+
+<script>
+let SID = location.pathname.split('/').filter(Boolean)[1] || '';
+let cur = 0, count = 0, ws = null;
+let allowNav = false, blanked = false, startTime = null;
+
+const curImg = document.getElementById('cur');
+const nextImg = document.getElementById('next');
+const countEl = document.getElementById('count');
+const prevBtn = document.getElementById('prev');
+const nextBtn = document.getElementById('nextBtn');
+const stage = document.getElementById('stage');
+
+function render() {
+  if (count > 0) {
+    curImg.src = `/slide/${SID}/${cur}`;
+    nextImg.src = cur + 1 < count ? `/slide/${SID}/${cur + 1}` : '';
+    if (cur + 1 < count) new Image().src = `/slide/${SID}/${cur + 1}`; // preload
+  }
+  countEl.textContent = `${cur + 1} / ${count}`;
+  prevBtn.disabled = cur <= 0;
+  nextBtn.disabled = cur >= count - 1;
+}
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws?session=${SID}&role=control`);
+  ws.onopen = () => { document.getElementById('conn').textContent = ''; };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'state') {
+      cur = m.current; count = m.count;
+      allowNav = !!m.allowAudienceNav; blanked = !!m.blanked;
+      document.getElementById('viewers').textContent = '👁 ' + (m.viewers || 0);
+      const bb = document.getElementById('blankBtn');
+      bb.textContent = blanked ? 'Show screen' : 'Black screen';
+      bb.classList.toggle('active', blanked);
+      const nb = document.getElementById('navBtn');
+      nb.textContent = allowNav ? 'Audience: free' : 'Audience: locked';
+      nb.classList.toggle('active', allowNav);
+      render();
+    }
+  };
+  ws.onclose = () => { document.getElementById('conn').textContent = 'Reconnecting…'; setTimeout(connect, 1000); };
+}
+
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+function goto(i) { send({ type: 'goto', index: Math.max(0, Math.min(count - 1, i)) }); }
+function buzz() { if (navigator.vibrate) try { navigator.vibrate(8); } catch {} }
+
+document.getElementById('blankBtn').addEventListener('click', () => { send({ type: 'blank', value: !blanked }); buzz(); });
+document.getElementById('navBtn').addEventListener('click', () => { send({ type: 'setNav', value: !allowNav }); buzz(); });
+
+// Elapsed timer (starts when you press Ready).
+setInterval(() => {
+  if (!startTime) return;
+  const s = Math.floor((Date.now() - startTime) / 1000);
+  document.getElementById('timer').textContent =
+    String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+}, 1000);
+
+// --- Jump to slide number ---
+document.getElementById('jumpBtn').addEventListener('click', () => {
+  const n = prompt('Go to slide number (1-' + count + '):', cur + 1);
+  if (n) goto(parseInt(n, 10) - 1);
+});
+
+// --- Slide grid overview ---
+const grid = document.getElementById('grid'), gridInner = document.getElementById('gridInner');
+let gridBuilt = 0;
+function openGrid() {
+  if (gridBuilt !== count) {
+    gridInner.innerHTML = '';
+    for (let i = 0; i < count; i++) {
+      const d = document.createElement('div');
+      d.className = 'thumb';
+      d.innerHTML = '<b>' + (i + 1) + '</b><img loading="lazy" src="/slide/' + SID + '/' + i + '">';
+      d.addEventListener('click', () => { goto(i); closeGrid(); });
+      gridInner.appendChild(d);
+    }
+    gridBuilt = count;
+  }
+  [...gridInner.children].forEach((c, i) => c.classList.toggle('active', i === cur));
+  grid.style.display = 'block';
+}
+function closeGrid() { grid.style.display = 'none'; }
+document.getElementById('gridBtn').addEventListener('click', () => grid.style.display === 'block' ? closeGrid() : openGrid());
+grid.addEventListener('click', (e) => { if (e.target === grid) closeGrid(); });
+
+// --- Laser pointer (drag on the current-slide preview; shown on /present + live viewers) ---
+let laserActive = false, laserDown = false;
+const laserBtn = document.getElementById('laserBtn');
+function setLaser(on) { laserActive = on; laserBtn.classList.toggle('active', on); stage.classList.toggle('laser', on); }
+laserBtn.addEventListener('click', () => setLaser(!laserActive));
+function curImageRect() {
+  const b = curImg.getBoundingClientRect();
+  const ew = curImg.clientWidth, eh = curImg.clientHeight, nw = curImg.naturalWidth, nh = curImg.naturalHeight;
+  if (!nw || !nh) return { left: b.left, top: b.top, width: ew, height: eh };
+  const sc = Math.min(ew / nw, eh / nh), w = nw * sc, h = nh * sc;
+  return { left: b.left + (ew - w) / 2, top: b.top + (eh - h) / 2, width: w, height: h };
+}
+function sendPointer(e, on) {
+  const r = curImageRect();
+  send({ type: 'pointer', x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, on });
+}
+stage.addEventListener('pointerdown', (e) => { if (!laserActive) return; laserDown = true; try { stage.setPointerCapture(e.pointerId); } catch {} sendPointer(e, true); });
+stage.addEventListener('pointermove', (e) => { if (laserActive && laserDown) sendPointer(e, true); });
+stage.addEventListener('pointerup', () => { if (laserActive) { laserDown = false; send({ type: 'pointer', on: false }); } });
+
+// --- Auto-advance ---
+let autoTimer = null;
+const autoBtn = document.getElementById('autoBtn');
+function stopAuto() { if (autoTimer) clearInterval(autoTimer); autoTimer = null; autoBtn.textContent = '▶ Auto'; autoBtn.classList.remove('active'); }
+function startAuto() {
+  const secs = parseInt(prompt('Auto-advance every how many seconds?', '15'), 10);
+  if (!secs || secs < 1) return;
+  autoTimer = setInterval(() => { if (cur >= count - 1) stopAuto(); else goto(cur + 1); }, secs * 1000);
+  autoBtn.textContent = '⏸ ' + secs + 's'; autoBtn.classList.add('active');
+}
+autoBtn.addEventListener('click', () => (autoTimer ? stopAuto() : startAuto()));
+
+// --- Help ---
+const help = document.getElementById('help');
+function toggleHelp() { help.style.display = help.style.display === 'flex' ? 'none' : 'flex'; }
+document.getElementById('helpBtn').addEventListener('click', toggleHelp);
+help.addEventListener('click', (e) => { if (e.target === help) help.style.display = 'none'; });
+
+// --- Keep the controller awake ---
+let wakeLock = null;
+async function keepAwake() { try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+
+prevBtn.addEventListener('click', () => { goto(cur - 1); buzz(); });
+nextBtn.addEventListener('click', () => { goto(cur + 1); buzz(); });
+
+// Touch: horizontal swipe navigates; a tap navigates by which side you tapped.
+let sx = 0, sy = 0, st = 0;
+stage.addEventListener('touchstart', (e) => {
+  const t = e.changedTouches[0]; sx = t.clientX; sy = t.clientY; st = Date.now();
+}, { passive: true });
+stage.addEventListener('touchend', (e) => {
+  if (laserActive) return;     // laser mode owns drags
+  const t = e.changedTouches[0];
+  const dx = t.clientX - sx, dy = t.clientY - sy;
+  if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+    goto(dx < 0 ? cur + 1 : cur - 1); buzz();          // swipe left = next
+  } else if (Math.abs(dx) < 14 && Math.abs(dy) < 14 && Date.now() - st < 450) {
+    const r = stage.getBoundingClientRect();
+    goto((t.clientX - r.left) < r.width * 0.33 ? cur - 1 : cur + 1); buzz();
+  }
+}, { passive: true });
+// Block the iOS double-tap-to-zoom on the control surface.
+stage.addEventListener('dblclick', (e) => e.preventDefault());
+
+document.addEventListener('keydown', (e) => {
+  if (document.getElementById('panel').style.display === 'none') return;
+  if (e.key === 'Escape') { closeGrid(); help.style.display = 'none'; if (laserActive) setLaser(false); return; }
+  if (grid.style.display === 'block' || help.style.display === 'flex') return;  // overlay open: only Esc
+  if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); goto(cur + 1); }
+  else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); goto(cur - 1); }
+  else if (e.key === 'Home') { e.preventDefault(); goto(0); }
+  else if (e.key === 'End') { e.preventDefault(); goto(count - 1); }
+  else if (e.key === 'b' || e.key === 'B' || e.key === '.') { e.preventDefault(); send({ type: 'blank', value: !blanked }); }
+  else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); openGrid(); }
+  else if (e.key === 'l' || e.key === 'L') { e.preventDefault(); setLaser(!laserActive); }
+  else if (e.key === 'a' || e.key === 'A') { e.preventDefault(); autoTimer ? stopAuto() : startAuto(); }
+  else if (e.key === '?') { e.preventDefault(); toggleHelp(); }
+});
+
+const readyBlock = document.getElementById('readyBlock');
+const codeBlock = document.getElementById('codeBlock');
+const codeInput = document.getElementById('codeInput');
+
+function showReady() { readyBlock.style.display = 'block'; codeBlock.style.display = 'none'; }
+function showCode(msg) {
+  codeBlock.style.display = 'block'; readyBlock.style.display = 'none';
+  document.getElementById('codeMsg').textContent = msg || '';
+  codeInput.focus();
+}
+function join() {
+  const c = codeInput.value.trim();
+  if (c) location.href = '/control/' + encodeURIComponent(c);
+}
+document.getElementById('joinBtn').addEventListener('click', join);
+codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+
+// If a code is in the URL, verify it exists; otherwise prompt for one.
+if (!SID) {
+  showCode();
+} else {
+  fetch('/api/session/' + encodeURIComponent(SID))
+    .then((r) => (r.ok ? showReady() : showCode('No presentation with that code (it may have expired).')))
+    .catch(() => showCode('Could not reach the server.'));
+}
+
+document.getElementById('readyBtn').addEventListener('click', () => {
+  document.getElementById('overlay').remove();
+  document.getElementById('panel').style.display = 'flex';
+  startTime = Date.now();
+  connect();
+  keepAwake();
+});
+</script>
+</body>
+</html>

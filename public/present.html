@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SlideCast — Presenting</title>
+<link rel="stylesheet" href="/common.css" />
+<style>
+  body { overflow: hidden; }
+  #stage { position: fixed; inset: 0; background: #000; display: flex; align-items: center; justify-content: center; }
+  #slide { max-width: 100vw; max-height: 100vh; width: 100%; height: 100%; object-fit: contain; transition: opacity 0.18s ease; }
+  #stage.idle { cursor: none; }
+
+  #overlay {
+    position: fixed; inset: 0; background: var(--bg);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px;
+  }
+  #overlay h1 { margin: 0; }
+  #overlay p { color: var(--muted); max-width: 460px; }
+  .coderow { display: flex; gap: 10px; justify-content: center; }
+  #codeInput { padding: 14px 16px; font-size: 20px; border-radius: 10px; border: 1px solid var(--line); background: #0c0e12; color: var(--text); width: 200px; text-align: center; letter-spacing: 2px; }
+
+  #counter {
+    position: fixed; bottom: 16px; right: 20px; color: rgba(255,255,255,0.5);
+    font-size: 14px; background: rgba(0,0,0,0.4); padding: 4px 10px; border-radius: 8px;
+    opacity: 0; transition: opacity 0.3s;
+  }
+  #stage:not(.idle) #counter { opacity: 1; }
+
+  #progress { position: fixed; left: 0; bottom: 0; height: 4px; width: 100%; background: rgba(255,255,255,0.08); }
+  #progress > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+
+  #connDot { position: fixed; top: 14px; right: 16px; width: 11px; height: 11px; border-radius: 50%; background: #e0533d; opacity: 0; transition: opacity 0.3s; }
+  #connDot.ok { background: #46c46a; }
+  #stage:not(.idle) #connDot { opacity: 0.85; }
+
+  #pointer { position: fixed; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,60,60,0.95) 0%, rgba(255,60,60,0.55) 45%, rgba(255,60,60,0) 70%);
+    pointer-events: none; display: none; z-index: 10; }
+
+  #qrOverlay { position: fixed; top: 16px; left: 16px; display: none; background: #fff; border-radius: 12px; padding: 10px; text-align: center; }
+  #qrOverlay img { width: 150px; height: 150px; display: block; }
+  #qrOverlay span { display: block; margin-top: 4px; color: #111; font-size: 12px; }
+
+  #help { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,0.8); z-index: 20; }
+  #help .box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 24px 28px; max-width: 380px; }
+  #help h2 { margin: 0 0 12px; }
+  #help table { width: 100%; border-collapse: collapse; }
+  #help td { padding: 4px 0; color: var(--text); }
+  #help td.k { color: var(--muted); white-space: nowrap; padding-right: 16px; }
+</style>
+</head>
+<body>
+<div id="overlay">
+  <h1>Ready to present</h1>
+  <div id="startBlock" style="display:none">
+    <p>This screen will go fullscreen and follow your control device. Arrow keys work here too; press <strong>?</strong> for shortcuts.</p>
+    <button id="startBtn">Start Presenting (Fullscreen)</button>
+  </div>
+  <div id="codeBlock" style="display:none">
+    <p>Enter the presentation code from the upload page.</p>
+    <div class="coderow">
+      <input id="codeInput" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="code" />
+      <button id="joinBtn">Open</button>
+    </div>
+    <p style="color: var(--muted); font-size: 13px;" id="codeMsg"></p>
+  </div>
+</div>
+
+<div id="stage" style="display:none">
+  <img id="slide" alt="slide" />
+  <div id="pointer"></div>
+  <div id="counter"></div>
+  <div id="connDot"></div>
+  <div id="progress"><i></i></div>
+  <div id="qrOverlay"><img id="qrImg" alt="watch QR" /><span>Scan to follow</span></div>
+  <div id="help"><div class="box">
+    <h2>Shortcuts</h2>
+    <table>
+      <tr><td class="k">→ ↓ Space</td><td>Next slide</td></tr>
+      <tr><td class="k">← ↑ Backspace</td><td>Previous slide</td></tr>
+      <tr><td class="k">Home / End</td><td>First / last slide</td></tr>
+      <tr><td class="k">B or .</td><td>Black screen</td></tr>
+      <tr><td class="k">Q</td><td>Show / hide audience QR</td></tr>
+      <tr><td class="k">F</td><td>Toggle fullscreen</td></tr>
+      <tr><td class="k">?</td><td>This help</td></tr>
+    </table>
+  </div></div>
+</div>
+
+<script>
+let SID = location.pathname.split('/').filter(Boolean)[1] || '';
+const stage = document.getElementById('stage');
+const img = document.getElementById('slide');
+const counter = document.getElementById('counter');
+const pointer = document.getElementById('pointer');
+let cur = 0, count = 0, blanked = false, ws = null, wakeLock = null;
+
+function imageRect() {
+  const ew = img.clientWidth, eh = img.clientHeight, nw = img.naturalWidth, nh = img.naturalHeight;
+  if (!nw || !nh) return { left: 0, top: 0, width: ew, height: eh };
+  const scale = Math.min(ew / nw, eh / nh);
+  const w = nw * scale, h = nh * scale;
+  return { left: (ew - w) / 2, top: (eh - h) / 2, width: w, height: h };
+}
+
+function render() {
+  if (count > 0) { img.style.opacity = '0'; img.src = `/slide/${SID}/${cur}`; }
+  img.style.visibility = blanked ? 'hidden' : 'visible';
+  counter.textContent = blanked ? '' : `${cur + 1} / ${count}`;
+  document.querySelector('#progress > i').style.width = count ? `${((cur + 1) / count) * 100}%` : '0';
+  [cur + 1, cur - 1].forEach((n) => { if (n >= 0 && n < count) new Image().src = `/slide/${SID}/${n}`; });
+}
+img.addEventListener('load', () => { img.style.opacity = '1'; });
+
+function setConn(ok) { document.getElementById('connDot').classList.toggle('ok', ok); }
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws?session=${SID}&role=display`);
+  ws.onopen = () => setConn(true);
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'state') { cur = m.current; count = m.count; blanked = !!m.blanked; render(); }
+    else if (m.type === 'pointer') showPointer(m);
+  };
+  ws.onclose = () => { setConn(false); setTimeout(connect, 1000); };
+}
+
+let pointerHide;
+function showPointer(m) {
+  if (!m.on) { pointer.style.display = 'none'; return; }
+  const r = imageRect();
+  pointer.style.left = (r.left + m.x * r.width) + 'px';
+  pointer.style.top = (r.top + m.y * r.height) + 'px';
+  pointer.style.display = 'block';
+  clearTimeout(pointerHide);
+  pointerHide = setTimeout(() => { pointer.style.display = 'none'; }, 2500);
+}
+
+function goto(i) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'goto', index: i })); }
+function setBlank(v) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'blank', value: v })); }
+function toggleFs() { if (document.fullscreenElement) document.exitFullscreen().catch(()=>{}); else document.documentElement.requestFullscreen().catch(()=>{}); }
+
+let qrShown = false;
+async function toggleQR() {
+  const ov = document.getElementById('qrOverlay');
+  qrShown = !qrShown;
+  if (qrShown) {
+    try { const d = await (await fetch('/api/info/' + SID)).json(); document.getElementById('qrImg').src = d.viewQr; } catch {}
+    ov.style.display = 'block';
+  } else ov.style.display = 'none';
+}
+
+document.addEventListener('keydown', (e) => {
+  if (stage.style.display === 'none') return;
+  if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); goto(cur + 1); }
+  else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); goto(cur - 1); }
+  else if (e.key === 'Home') { e.preventDefault(); goto(0); }
+  else if (e.key === 'End') { e.preventDefault(); goto(count - 1); }
+  else if (e.key === 'b' || e.key === 'B' || e.key === '.') { e.preventDefault(); setBlank(!blanked); }
+  else if (e.key === 'q' || e.key === 'Q') { e.preventDefault(); toggleQR(); }
+  else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); toggleFs(); }
+  else if (e.key === '?') { e.preventDefault(); const h = document.getElementById('help'); h.style.display = h.style.display === 'flex' ? 'none' : 'flex'; }
+  else if (e.key === 'Escape') { document.getElementById('help').style.display = 'none'; }
+});
+
+stage.addEventListener('click', (e) => {
+  if (e.clientX < window.innerWidth / 2) goto(cur - 1); else goto(cur + 1);
+});
+
+let idleTimer;
+function poke() { stage.classList.remove('idle'); clearTimeout(idleTimer); idleTimer = setTimeout(() => stage.classList.add('idle'), 2500); }
+document.addEventListener('mousemove', poke);
+
+async function keepAwake() { try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+
+function start() {
+  document.documentElement.requestFullscreen().catch(() => {});
+  document.getElementById('overlay').remove();
+  stage.style.display = 'flex';
+  render(); connect(); poke(); keepAwake();
+}
+
+// Code entry / validation, then a Start (fullscreen) gesture.
+const startBlock = document.getElementById('startBlock');
+const codeBlock = document.getElementById('codeBlock');
+const codeInput = document.getElementById('codeInput');
+function showStart() { startBlock.style.display = 'block'; codeBlock.style.display = 'none'; }
+function showCode(msg) { codeBlock.style.display = 'block'; startBlock.style.display = 'none'; document.getElementById('codeMsg').textContent = msg || ''; codeInput.focus(); }
+function join() { const c = codeInput.value.trim(); if (c) location.href = '/present/' + encodeURIComponent(c); }
+document.getElementById('joinBtn').addEventListener('click', join);
+codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+document.getElementById('startBtn').addEventListener('click', start);
+
+if (!SID) showCode();
+else fetch('/api/session/' + encodeURIComponent(SID))
+  .then((r) => (r.ok ? showStart() : showCode('No presentation with that code (it may have expired).')))
+  .catch(() => showCode('Could not reach the server.'));
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+node_modules/
+uploads/
+data/
+*.log
+
+# Machine-specific / private notes — never commit
+*.local.md
+.env
+.env.*
+
+# OS cruft
+.DS_Store

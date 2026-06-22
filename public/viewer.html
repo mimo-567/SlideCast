@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<title>SlideCast — Watch</title>
+<link rel="stylesheet" href="/common.css" />
+<style>
+  html, body { height: 100%; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+  body { overflow: hidden; }
+  #stage { position: fixed; inset: 0; background: #000; display: none; align-items: center; justify-content: center; touch-action: none; }
+  #slide { max-width: 100vw; max-height: 100vh; width: 100%; height: 100%; object-fit: contain; transition: opacity 0.18s ease; }
+  #pointer { position: fixed; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,60,60,0.95) 0%, rgba(255,60,60,0.55) 45%, rgba(255,60,60,0) 70%);
+    pointer-events: none; display: none; z-index: 10; }
+  #progress { position: fixed; left: 0; bottom: 0; height: 4px; width: 100%; background: rgba(255,255,255,0.08); }
+  #progress > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+  #connDot { position: fixed; top: 12px; right: 12px; width: 10px; height: 10px; border-radius: 50%; background: #e0533d; z-index: 11; }
+  #connDot.ok { background: #46c46a; }
+
+  #overlay {
+    position: fixed; inset: 0; background: var(--bg);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px;
+  }
+  #overlay h1 { margin: 0; }
+  #overlay p { color: var(--muted); max-width: 460px; }
+  .coderow { display: flex; gap: 10px; justify-content: center; }
+  #codeInput {
+    padding: 14px 16px; font-size: 20px; border-radius: 10px; border: 1px solid var(--line);
+    background: #0c0e12; color: var(--text); width: 200px; text-align: center; letter-spacing: 2px;
+  }
+
+  #livebar {
+    position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    display: none; max-width: 92vw; padding: 8px 14px; border-radius: 999px; font-size: 14px;
+    background: rgba(0,0,0,0.55); color: #fff; border: 1px solid rgba(255,255,255,0.18);
+    white-space: nowrap; cursor: pointer;
+  }
+  #livebar.browsing { background: var(--accent); border-color: transparent; }
+  #livebar u { text-underline-offset: 2px; }
+
+  #fsBtn {
+    position: fixed; bottom: calc(14px + env(safe-area-inset-bottom)); right: 16px;
+    background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.18); color: #fff;
+    width: 46px; height: 46px; min-height: 0; padding: 0; font-size: 20px; border-radius: 12px;
+  }
+  #waiting { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; color: var(--muted); font-size: 16px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="overlay">
+  <h1>Watch the presentation</h1>
+  <div id="codeBlock" style="display:none">
+    <p>Enter the presentation code to follow along (view only).</p>
+    <div class="coderow">
+      <input id="codeInput" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="code" />
+      <button id="joinBtn">Watch</button>
+    </div>
+    <p class="hint" id="codeMsg"></p>
+  </div>
+</div>
+
+<div id="stage">
+  <img id="slide" alt="slide" />
+  <div id="pointer"></div>
+  <div id="livebar"></div>
+  <div id="progress"><i></i></div>
+  <div id="connDot"></div>
+  <button id="fsBtn" title="Fullscreen">⛶</button>
+  <div id="waiting">Waiting for the presentation to start…</div>
+</div>
+
+<script>
+let SID = location.pathname.split('/').filter(Boolean)[1] || '';
+const stage = document.getElementById('stage');
+const img = document.getElementById('slide');
+const livebar = document.getElementById('livebar');
+let count = 0, allowNav = false, blanked = false, liveCur = 0, cur = 0, following = true, ws = null;
+
+function isBlack() { return blanked && following; }   // blackout only affects live-following viewers
+
+function render() {
+  document.getElementById('waiting').style.display = count > 0 ? 'none' : 'flex';
+  if (count > 0 && !isBlack()) {
+    img.style.visibility = 'visible';
+    if (img.dataset.n !== String(cur)) { img.style.opacity = '0'; img.dataset.n = String(cur); img.src = `/slide/${SID}/${cur}`; }
+    [cur + 1, cur - 1].forEach((n) => { if (n >= 0 && n < count) new Image().src = `/slide/${SID}/${n}`; });
+  } else {
+    img.style.visibility = 'hidden';
+  }
+  document.querySelector('#progress > i').style.width = count ? `${((cur + 1) / count) * 100}%` : '0';
+  updateLivebar();
+}
+img.addEventListener('load', () => { img.style.opacity = '1'; });
+
+function imageRect() {
+  const ew = img.clientWidth, eh = img.clientHeight, nw = img.naturalWidth, nh = img.naturalHeight;
+  if (!nw || !nh) return { left: 0, top: 0, width: ew, height: eh };
+  const sc = Math.min(ew / nw, eh / nh), w = nw * sc, h = nh * sc;
+  return { left: (ew - w) / 2, top: (eh - h) / 2, width: w, height: h };
+}
+let pointerHide;
+function showPointer(m) {
+  const pt = document.getElementById('pointer');
+  if (!m.on || !following) { pt.style.display = 'none'; return; }
+  const r = imageRect();
+  pt.style.left = (r.left + m.x * r.width) + 'px';
+  pt.style.top = (r.top + m.y * r.height) + 'px';
+  pt.style.display = 'block';
+  clearTimeout(pointerHide);
+  pointerHide = setTimeout(() => { pt.style.display = 'none'; }, 2500);
+}
+
+function updateLivebar() {
+  if (!allowNav) { livebar.style.display = 'none'; return; }
+  livebar.style.display = 'block';
+  if (following) {
+    livebar.classList.remove('browsing');
+    livebar.innerHTML = '● Live — swipe or tap the sides to browse on your own';
+  } else {
+    livebar.classList.add('browsing');
+    livebar.innerHTML = `Browsing ${cur + 1}/${count} · presenter on ${liveCur + 1} — <u>Return to live</u>`;
+  }
+}
+
+function navigate(d) {
+  if (!allowNav) return;
+  following = false;
+  cur = Math.max(0, Math.min(count - 1, cur + d));
+  render();
+}
+function returnToLive() { following = true; cur = liveCur; render(); }
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws?session=${SID}&role=viewer`);
+  ws.onopen = () => document.getElementById('connDot').classList.add('ok');
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'pointer') { showPointer(m); return; }
+    if (m.type !== 'state') return;
+    count = m.count; allowNav = !!m.allowAudienceNav; blanked = !!m.blanked; liveCur = m.current;
+    if (!allowNav) following = true;      // presenter locked navigation -> snap back to live
+    if (following) cur = liveCur;
+    render();
+  };
+  ws.onclose = () => { document.getElementById('connDot').classList.remove('ok'); setTimeout(connect, 1000); };
+}
+
+function startWatching() {
+  document.getElementById('overlay').remove();
+  stage.style.display = 'flex';
+  render();
+  connect();
+}
+
+function toggleFs() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+document.getElementById('fsBtn').addEventListener('click', (e) => { e.stopPropagation(); toggleFs(); });
+livebar.addEventListener('click', (e) => { e.stopPropagation(); if (!following) returnToLive(); });
+
+// Tap: when browsing is allowed, sides navigate and the middle toggles fullscreen.
+// When locked, a tap just toggles fullscreen.
+stage.addEventListener('click', (e) => {
+  if (!allowNav) { toggleFs(); return; }
+  const r = stage.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width;
+  if (x < 0.33) navigate(-1);
+  else if (x > 0.67) navigate(1);
+  else toggleFs();
+});
+
+// Swipe to browse (only when allowed).
+let sx = 0, sy = 0;
+stage.addEventListener('touchstart', (e) => { const t = e.changedTouches[0]; sx = t.clientX; sy = t.clientY; }, { passive: true });
+stage.addEventListener('touchend', (e) => {
+  if (!allowNav) return;
+  const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+  if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) navigate(dx < 0 ? 1 : -1);
+}, { passive: true });
+
+document.addEventListener('keydown', (e) => {
+  if (stage.style.display === 'none') return;
+  if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) { e.preventDefault(); navigate(1); }
+  else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); navigate(-1); }
+  else if (e.key === 'Escape') returnToLive();
+});
+
+// Code entry when no/invalid code in the URL.
+const codeBlock = document.getElementById('codeBlock');
+const codeInput = document.getElementById('codeInput');
+function showCode(msg) { codeBlock.style.display = 'block'; document.getElementById('codeMsg').textContent = msg || ''; codeInput.focus(); }
+function join() { const c = codeInput.value.trim(); if (c) location.href = '/view/' + encodeURIComponent(c); }
+document.getElementById('joinBtn').addEventListener('click', join);
+codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+
+if (!SID) {
+  showCode();
+} else {
+  fetch('/api/session/' + encodeURIComponent(SID))
+    .then((r) => (r.ok ? startWatching() : showCode('No presentation with that code (it may have expired).')))
+    .catch(() => showCode('Could not reach the server.'));
+}
+</script>
+</body>
+</html>

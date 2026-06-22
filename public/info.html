@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SlideCast — Info</title>
+<link rel="stylesheet" href="/common.css" />
+<style>
+  .wrap { max-width: 720px; margin: 0 auto; padding: 48px 24px; }
+  h1 { margin: 0 0 24px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 28px; }
+  label.lbl { display: block; font-weight: 600; margin-bottom: 6px; }
+  .linkbox { display: flex; gap: 8px; margin: 10px 0 24px; }
+  .linkbox input { flex: 1; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: #0c0e12; color: var(--text); font-size: 15px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0; }
+  .qrwrap { display: flex; align-items: center; gap: 16px; margin: 4px 0 24px; }
+  .qrwrap img { width: 140px; height: 140px; border-radius: 10px; background: #fff; padding: 8px; flex: none; }
+  #audienceOnly { width: 100%; margin-bottom: 22px; min-height: 56px; font-size: 17px; }
+  .coderow { display: flex; gap: 10px; }
+  #codeInput { padding: 14px 16px; font-size: 20px; border-radius: 10px; border: 1px solid var(--line); background: #0c0e12; color: var(--text); width: 220px; text-align: center; letter-spacing: 2px; }
+  #codeMsg { margin-top: 12px; }
+
+  #audienceScreen {
+    position: fixed; inset: 0; background: var(--bg); z-index: 50;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 22px; text-align: center; padding: 24px;
+  }
+  #audienceScreen h1 { margin: 0; font-size: clamp(24px, 4vw, 40px); }
+  #audienceScreen img { width: min(64vmin, 460px); height: min(64vmin, 460px); background: #fff; padding: 16px; border-radius: 16px; }
+  #audienceScreen .url { color: var(--muted); font-size: clamp(16px, 2.4vw, 24px); word-break: break-all; max-width: 90vw; }
+  #audienceBack { position: fixed; top: 18px; left: 18px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Presentation info</h1>
+
+  <div class="card" id="codeCard">
+    <label class="lbl">Enter the presentation code</label>
+    <div class="coderow">
+      <input id="codeInput" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="code" />
+      <button id="lookupBtn">Show info</button>
+    </div>
+    <p class="hint" id="codeMsg"></p>
+  </div>
+
+  <div class="card" id="infoCard" style="display:none">
+    <button id="audienceOnly">📺 Audience-only view (project this)</button>
+
+    <label class="lbl">Controller link (PC2 or phone)</label>
+    <div class="linkbox">
+      <input id="ctrlUrl" readonly />
+      <button class="btn-ghost" id="copyCtrl">Copy</button>
+    </div>
+    <div class="qrwrap">
+      <img id="qr" alt="QR code for the control link" />
+      <p class="hint">📱 Scan with a phone, or open in Chrome on PC2 — then press <strong>Ready</strong>.</p>
+    </div>
+
+    <label class="lbl">Present link (PC1)</label>
+    <div class="linkbox">
+      <input id="presentUrl" readonly />
+      <button class="btn-ghost" id="copyPresent">Copy</button>
+    </div>
+
+    <label class="lbl">Audience watch-only link</label>
+    <div class="linkbox">
+      <input id="viewUrl" readonly />
+      <button class="btn-ghost" id="copyView">Copy</button>
+    </div>
+    <div class="qrwrap">
+      <img id="viewQr" alt="QR code for the audience watch link" />
+      <p class="hint">Share with the audience — <strong>follows the slides but cannot control them</strong>.</p>
+    </div>
+  </div>
+</div>
+
+<div id="audienceScreen">
+  <button class="btn-ghost" id="audienceBack">← Back</button>
+  <h1>Scan to follow the presentation</h1>
+  <img id="audienceQr" alt="Audience watch QR code" />
+  <div class="url" id="audienceUrl"></div>
+</div>
+
+<script>
+const SID = location.pathname.split('/').filter(Boolean)[1] || '';
+const codeCard = document.getElementById('codeCard');
+const infoCard = document.getElementById('infoCard');
+const codeInput = document.getElementById('codeInput');
+
+function copyField(id) {
+  const i = document.getElementById(id);
+  i.select(); i.setSelectionRange(0, 99999);
+  try {
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(i.value);
+    else document.execCommand('copy');
+  } catch {}
+}
+document.getElementById('copyCtrl').addEventListener('click', () => copyField('ctrlUrl'));
+document.getElementById('copyPresent').addEventListener('click', () => copyField('presentUrl'));
+document.getElementById('copyView').addEventListener('click', () => copyField('viewUrl'));
+
+const audienceScreen = document.getElementById('audienceScreen');
+document.getElementById('audienceOnly').addEventListener('click', () => {
+  audienceScreen.querySelector('#audienceQr').src = document.getElementById('viewQr').src;
+  audienceScreen.querySelector('#audienceUrl').textContent = document.getElementById('viewUrl').value;
+  audienceScreen.style.display = 'flex';
+});
+function closeAudience() { audienceScreen.style.display = 'none'; }
+document.getElementById('audienceBack').addEventListener('click', closeAudience);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAudience(); });
+
+function render(data) {
+  const origin = data.base || location.origin;
+  document.getElementById('ctrlUrl').value = origin + data.controlUrl;
+  document.getElementById('presentUrl').value = origin + data.presentUrl;
+  document.getElementById('viewUrl').value = origin + data.viewUrl;
+  if (data.qr) document.getElementById('qr').src = data.qr; else document.getElementById('qr').style.display = 'none';
+  if (data.viewQr) document.getElementById('viewQr').src = data.viewQr; else document.getElementById('viewQr').style.display = 'none';
+  codeCard.style.display = 'none';
+  infoCard.style.display = 'block';
+}
+
+function lookup(code) {
+  fetch('/api/info/' + encodeURIComponent(code))
+    .then((r) => {
+      if (!r.ok) { showMsg('No presentation with that code (it may have expired).'); return null; }
+      return r.json();
+    })
+    .then((data) => { if (data) render(data); })
+    .catch(() => showMsg('Could not reach the server.'));
+}
+function showMsg(m) { document.getElementById('codeMsg').textContent = m || ''; }
+
+function submit() { const c = codeInput.value.trim(); if (c) location.href = '/info/' + encodeURIComponent(c); }
+document.getElementById('lookupBtn').addEventListener('click', submit);
+codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+
+if (SID) lookup(SID); else codeInput.focus();
+</script>
+</body>
+</html>

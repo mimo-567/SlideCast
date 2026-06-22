@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SlideCast — Upload</title>
+<link rel="stylesheet" href="/common.css" />
+<style>
+  .wrap { max-width: 720px; margin: 0 auto; padding: 48px 24px; }
+  h1 { margin: 0 0 4px; font-size: 28px; }
+  p.sub { color: var(--muted); margin: 0 0 32px; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 28px; }
+
+  .drop {
+    border: 2px dashed var(--line); border-radius: 12px; padding: 40px 20px;
+    text-align: center; color: var(--muted); transition: border-color 0.12s, background 0.12s;
+  }
+  .drop.hot { border-color: var(--accent); background: rgba(79,140,255,0.06); color: var(--text); }
+  .drop strong { color: var(--text); }
+  input[type=file] { display: none; }
+
+  .row { display: flex; gap: 12px; align-items: center; margin-top: 20px; flex-wrap: wrap; }
+  .filename { color: var(--muted); font-size: 14px; }
+
+  .progress { height: 8px; background: #0c0e12; border-radius: 6px; overflow: hidden; margin-top: 20px; display: none; }
+  .progress > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+  .status { margin-top: 14px; color: var(--muted); min-height: 20px; }
+  .tip { margin: 16px 0 0; padding: 12px 14px; background: rgba(79,140,255,0.08); border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .tip strong { color: var(--text); }
+  .tip code { background: #0c0e12; padding: 1px 6px; border-radius: 5px; color: var(--text); }
+
+  .result { display: none; margin-top: 8px; }
+  .linkbox { display: flex; gap: 8px; margin: 10px 0 24px; }
+  .linkbox input { flex: 1; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: #0c0e12; color: var(--text); font-size: 15px; }
+  label.lbl { display: block; font-weight: 600; margin-bottom: 6px; }
+  .hint { color: var(--muted); font-size: 13px; margin: -16px 0 24px; }
+  .present-row a { text-decoration: none; }
+  .qrwrap { display: flex; align-items: center; gap: 16px; margin: 4px 0 24px; }
+  .qrwrap img { width: 140px; height: 140px; border-radius: 10px; background: #fff; padding: 8px; flex: none; }
+  .qrwrap .hint { margin: 0; }
+
+  #audienceOnly { width: 100%; margin-bottom: 22px; min-height: 56px; font-size: 17px; }
+
+  /* Full-screen audience-only screen: only the watch QR + link, safe to project. */
+  #audienceScreen {
+    position: fixed; inset: 0; background: var(--bg); z-index: 50;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 22px; text-align: center; padding: 24px;
+  }
+  #audienceScreen h1 { margin: 0; font-size: clamp(24px, 4vw, 40px); }
+  #audienceScreen img { width: min(64vmin, 460px); height: min(64vmin, 460px); background: #fff; padding: 16px; border-radius: 16px; }
+  #audienceScreen .url { color: var(--muted); font-size: clamp(16px, 2.4vw, 24px); word-break: break-all; max-width: 90vw; }
+  #audienceBack { position: fixed; top: 18px; left: 18px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SlideCast</h1>
+  <p class="sub">Upload a deck on this PC. Send the control link to your second PC. Present fullscreen here.</p>
+
+  <div class="card" id="uploader">
+    <label class="drop" id="drop" for="file">
+      <strong>Click to choose</strong> or drag a presentation here<br />
+      <span class="filename" id="fname">.pdf · .pptx · .ppt · .odp — up to 300 MB</span>
+    </label>
+    <input type="file" id="file" accept=".pdf,.pptx,.ppt,.odp,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+    <p class="tip">💡 For an <strong>exact</strong> match of fonts and image positions, in PowerPoint choose <strong>File → Export → Create PDF</strong> and upload that PDF. Uploading a <code>.pptx</code> re-renders via LibreOffice, which can shift fonts/images.</p>
+    <div class="row">
+      <button id="go" disabled>Upload &amp; Convert</button>
+    </div>
+    <div class="progress" id="prog"><i></i></div>
+    <div class="status" id="status"></div>
+  </div>
+
+  <div class="card result" id="result">
+    <button id="audienceOnly">📺 Audience-only view (project this)</button>
+    <label class="lbl">1 · Send this link to your controller (PC2 or phone)</label>
+    <div class="linkbox">
+      <input id="ctrlUrl" readonly />
+      <button class="btn-ghost" id="copy">Copy</button>
+    </div>
+    <div class="qrwrap">
+      <img id="qr" alt="QR code for the control link" />
+      <p class="hint">📱 Scan with your phone camera to open the remote, or open the link in Chrome on PC2 — then press <strong>Ready</strong>.</p>
+    </div>
+
+    <label class="lbl present-row">2 · Present on this screen (PC1)</label>
+    <a id="presentLink" href="#"><button id="present">Start Presenting (Fullscreen)</button></a>
+    <p class="hint">Or open the present link directly: <a id="presentRaw" href="#" target="_blank"></a></p>
+
+    <label class="lbl" style="margin-top:24px">3 · Audience watch-only link (optional)</label>
+    <div class="linkbox">
+      <input id="viewUrl" readonly />
+      <button class="btn-ghost" id="copyView">Copy</button>
+    </div>
+    <div class="qrwrap">
+      <img id="viewQr" alt="QR code for the audience watch link" />
+      <p class="hint">Share with the audience so they can follow along on their own devices. This link <strong>follows the slides but cannot control them</strong>.</p>
+    </div>
+  </div>
+</div>
+
+<div id="audienceScreen">
+  <button class="btn-ghost" id="audienceBack">← Back</button>
+  <h1>Scan to follow the presentation</h1>
+  <img id="audienceQr" alt="Audience watch QR code" />
+  <div class="url" id="audienceUrl"></div>
+</div>
+
+<script>
+const fileInput = document.getElementById('file');
+const drop = document.getElementById('drop');
+const fname = document.getElementById('fname');
+const go = document.getElementById('go');
+const prog = document.getElementById('prog');
+const bar = prog.querySelector('i');
+const status = document.getElementById('status');
+const result = document.getElementById('result');
+
+let chosen = null;
+
+function pick(f) {
+  chosen = f;
+  fname.textContent = f ? f.name : '.pptx · .ppt · .odp — up to 300 MB';
+  go.disabled = !f;
+}
+
+fileInput.addEventListener('change', () => pick(fileInput.files[0]));
+['dragenter', 'dragover'].forEach((ev) =>
+  drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('hot'); })
+);
+['dragleave', 'drop'].forEach((ev) =>
+  drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('hot'); })
+);
+drop.addEventListener('drop', (e) => { if (e.dataTransfer.files[0]) pick(e.dataTransfer.files[0]); });
+
+go.addEventListener('click', () => {
+  if (!chosen) return;
+  const fd = new FormData();
+  fd.append('deck', chosen);
+
+  go.disabled = true;
+  prog.style.display = 'block';
+  status.textContent = 'Uploading…';
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/upload');
+  xhr.upload.onprogress = (e) => {
+    if (e.lengthComputable) {
+      const pct = Math.round((e.loaded / e.total) * 100);
+      bar.style.width = pct + '%';
+      if (pct >= 100) status.textContent = 'Converting deck (LibreOffice)… this can take a moment.';
+    }
+  };
+  xhr.onload = () => {
+    if (xhr.status === 200) {
+      const data = JSON.parse(xhr.responseText);
+      showResult(data);
+    } else {
+      let msg = 'Upload failed.';
+      try { msg = JSON.parse(xhr.responseText).error || msg; } catch {}
+      status.textContent = '❌ ' + msg;
+      go.disabled = false;
+    }
+  };
+  xhr.onerror = () => { status.textContent = '❌ Network error.'; go.disabled = false; };
+  xhr.send(fd);
+});
+
+function showResult(data) {
+  // Prefer the server-configured public origin (PUBLIC_BASE_URL) so the link
+  // you hand to PC2 is the public domain even if you uploaded over the LAN.
+  const origin = data.base || location.origin;
+  const ctrl = origin + data.controlUrl;
+  document.getElementById('ctrlUrl').value = ctrl;
+  if (data.qr) document.getElementById('qr').src = data.qr;
+  else document.getElementById('qr').style.display = 'none';
+  document.getElementById('viewUrl').value = origin + data.viewUrl;
+  if (data.viewQr) document.getElementById('viewQr').src = data.viewQr;
+  else document.getElementById('viewQr').style.display = 'none';
+  document.getElementById('presentLink').href = data.presentUrl;
+  const raw = document.getElementById('presentRaw');
+  raw.href = data.presentUrl;
+  raw.textContent = origin + data.presentUrl;
+  status.textContent = '✅ Converted ' + data.count + ' slides.';
+  document.getElementById('uploader').style.display = 'none';
+  result.style.display = 'block';
+}
+
+function copyField(id) {
+  const inp = document.getElementById(id);
+  inp.select();
+  inp.setSelectionRange(0, 99999);
+  try {
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(inp.value);
+    else document.execCommand('copy');
+  } catch {}
+}
+document.getElementById('copy').addEventListener('click', () => copyField('ctrlUrl'));
+document.getElementById('copyView').addEventListener('click', () => copyField('viewUrl'));
+
+// Audience-only screen: shows just the watch QR + link, nothing else.
+const audienceScreen = document.getElementById('audienceScreen');
+document.getElementById('audienceOnly').addEventListener('click', () => {
+  audienceScreen.querySelector('#audienceQr').src = document.getElementById('viewQr').src;
+  audienceScreen.querySelector('#audienceUrl').textContent = document.getElementById('viewUrl').value;
+  audienceScreen.style.display = 'flex';
+});
+function closeAudience() { audienceScreen.style.display = 'none'; }
+document.getElementById('audienceBack').addEventListener('click', closeAudience);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAudience(); });
+</script>
+</body>
+</html>
